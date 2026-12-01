@@ -1,0 +1,65 @@
+#--------------- 1. Середовище і дамп ---
+tshark --version | head -1
+sha256sum lr5_v27.pcap
+grep v27 SHA256SUMS | sha256sum -c
+TZ=UTC capinfos lr5_v27.pcap
+docker pull jasonish/suricata:7.0.8
+docker run --rm jasonish/suricata:7.0.8 suricata -V
+mkdir -p rules
+docker run --rm -v ~/ment/lab5/rules:/var/lib/suricata jasonish/suricata:7.0.8 suricata-update
+
+#--------------- 2. Карта мережі ---
+tshark -r lr5_v27.pcap -q -z io,phs
+tshark -r lr5_v27.pcap -q -z endpoints,ip
+tshark -r lr5_v27.pcap -q -z conv,ip | head -30
+
+#--------------- 3. Базова лінія ---
+tshark -r lr5_v27.pcap -q -z io,stat,10
+tshark -r lr5_v27.pcap -q -z io,stat,60,"tcp.flags.syn==1 && tcp.flags.ack==0"
+
+#--------------- 5. Сканування портів ---
+tshark -r lr5_v27.pcap -Y "tcp.flags.syn==1 && tcp.flags.ack==0" -T fields -e ip.src | sort | uniq -c | sort -rn | head
+
+#--------------- 6. DoS-атака ---
+tshark -r lr5_v27.pcap -q -z io,stat,1,"http.request && !(ip.src==10.67.237.0/24)" | sort -k6 -n | tail -3
+tshark -r lr5_v27.pcap -q -z io,stat,1,"tcp.flags.syn==1 && tcp.flags.ack==0" | sort -k6 -n | tail -3
+tshark -r lr5_v27.pcap -Y "http.request && !(ip.src==10.67.237.0/24)" -T fields -e ip.src | sort | uniq -c | sort -rn
+
+#--------------- 8. Suricata ---
+mkdir -p out
+docker run --rm -e TZ=UTC -v ~/ment/lab5:/data -v ~/ment/lab5/rules:/var/lib/suricata jasonish/suricata:7.0.8 suricata --runmode single -r /data/lr5_v27.pcap -l /data/out -k none
+jq -r 'select(.event_type=="alert") | .alert.signature' out/eve.json | sort | uniq -c | sort -rn
+cat out/fast.log
+docker run --rm jasonish/suricata:7.0.8 grep -E "HOME_NET:|EXTERNAL_NET:" /etc/suricata/suricata.yaml
+mkdir -p out_any
+docker run --rm -e TZ=UTC -v ~/ment/lab5:/data -v ~/ment/lab5/rules:/var/lib/suricata jasonish/suricata:7.0.8 suricata --runmode single -r /data/lr5_v27.pcap -l /data/out_any -k none --set vars.address-groups.EXTERNAL_NET=any
+jq -r 'select(.event_type=="alert") | .alert.signature' out_any/eve.json | sort | uniq -c | sort -rn
+grep "window 1024" rules/rules/suricata.rules
+grep "sid:2045882;" rules/rules/suricata.rules
+
+#--------------- 9. Автоматизація ---
+bash lr5_counts.sh
+
+#--------------- Фільтри Wireshark ---
+dns
+http.request
+ip.dst==9.9.9.9
+arp
+frame.time < "2026-11-03 09:02:00Z"
+http.response && ip.src==10.67.237.11 && frame.time < "2026-11-03 09:02:00Z"
+arp.opcode == 1
+(arp.opcode == 1) && (arp.src.proto_ipv4 == 10.67.237.124)
+icmp
+(tcp.flags.syn==1 && tcp.flags.ack==0) && (ip.src == 10.67.237.124)
+tcp.flags.syn==1 && tcp.flags.ack==1 && ip.src==10.67.237.11 && ip.dst==10.67.237.124
+tcp.flags.reset==1 && ip.src==10.67.237.11 && ip.dst==10.67.237.124
+tcp.stream eq 979
+tcp.stream eq 1553
+http.request && !(ip.src==10.67.237.0/24)
+tcp.flags.syn==1 && tcp.flags.ack==0 && !(ip.src==10.67.237.0/24)
+tcp.flags.syn==1 && tcp.flags.ack==1 && !(ip.dst==10.67.237.0/24)
+tcp.analysis.retransmission
+http.request && ip.src==10.67.237.0/24
+http.response && ip.dst==10.67.237.0/24
+(http.response && ip.dst==10.67.237.0/24) && (http.response.code == 503)
+http.time > 0.1 && ip.dst==10.67.237.0/24

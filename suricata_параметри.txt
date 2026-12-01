@@ -1,0 +1,7 @@
+jasonish/suricata:7.0.8, правила ET Open (suricata-update 29.11.2026)
+suricata.yaml не змінювався:
+HOME_NET: "[192.168.0.0/16,10.0.0.0/8,172.16.0.0/12]"
+EXTERNAL_NET: "!$HOME_NET"
+
+Повторний запуск (out_any):
+--set vars.address-groups.EXTERNAL_NET=any
